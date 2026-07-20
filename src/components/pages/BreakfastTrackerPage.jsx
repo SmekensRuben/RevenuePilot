@@ -257,6 +257,7 @@ export default function BreakfastTrackerPage() {
   const [isRangePickerOpen, setIsRangePickerOpen] = useState(false);
   const [dateRange, setDateRange] = useState({ start: "", end: "" });
   const [pendingRange, setPendingRange] = useState({ start: "", end: "" });
+  const [importDate, setImportDate] = useState("");
   const [sortConfig, setSortConfig] = useState({
     key: "reservationNumber",
     direction: "asc",
@@ -326,6 +327,7 @@ export default function BreakfastTrackerPage() {
       setRows([]);
       setDateRange({ start: "", end: "" });
       setPendingRange({ start: "", end: "" });
+      setImportDate("");
       setTrackedPackages([]);
       return;
     }
@@ -355,6 +357,7 @@ export default function BreakfastTrackerPage() {
     const initialRange = { start: selectedDate, end: selectedDate };
     setDateRange(initialRange);
     setPendingRange(initialRange);
+    setImportDate(selectedDate);
     await loadRowsForRange(selectedDate, selectedDate);
   };
 
@@ -517,7 +520,12 @@ export default function BreakfastTrackerPage() {
 
     if (!file || !hotelUid) return;
 
-    const importDateKey = dateRange.start || todayKey;
+    const importDateKey = importDate || dateRange.start || todayKey;
+
+    if (!parseIsoDate(importDateKey)) {
+      setStatus({ type: "error", message: "Selecteer een geldige upload datum." });
+      return;
+    }
 
     try {
       const rawText = await file.text();
@@ -561,7 +569,14 @@ export default function BreakfastTrackerPage() {
         message: `Import gelukt naar arrivalsPackagesPerStayDate/${importDateKey} (${importedRows} van ${parsed.totalRows} rijen).${skippedInfo}`,
       });
 
-      await loadRowsForRange(dateRange.start || importDateKey, dateRange.end || importDateKey);
+      if (!dateRange.start || !dateRange.end) {
+        const importedRange = { start: importDateKey, end: importDateKey };
+        setDateRange(importedRange);
+        setPendingRange(importedRange);
+        await loadRowsForRange(importDateKey, importDateKey);
+      } else {
+        await loadRowsForRange(dateRange.start, dateRange.end);
+      }
     } catch (error) {
       console.error(error);
       setStatus({ type: "error", message: error.message || "Import mislukt." });
@@ -586,7 +601,16 @@ export default function BreakfastTrackerPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-end justify-end gap-2">
+                <label className="text-sm text-gray-700">
+                  Upload datum
+                  <input
+                    type="date"
+                    className="mt-1 block rounded border border-gray-300 px-3 py-2 text-sm"
+                    value={importDate}
+                    onChange={(event) => setImportDate(event.target.value)}
+                  />
+                </label>
                 <label className="inline-flex cursor-pointer items-center rounded bg-[#b41f1f] px-4 py-2 text-sm font-semibold text-white hover:bg-[#991919]">
                   Import stayovers
                   <input
