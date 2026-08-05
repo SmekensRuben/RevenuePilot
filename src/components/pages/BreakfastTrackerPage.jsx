@@ -582,31 +582,6 @@ export default function BreakfastTrackerPage() {
             packageTotals.totals.totalAdults,
             packageTotals.totals.totalIncludedVat,
           ],
-          [],
-          [
-            "Stay Date",
-            "Reservation Number",
-            "Name",
-            "Market Code",
-            "Adults",
-            "Arrival",
-            "Departure",
-            "Packages",
-          ],
-          ...monthRows
-            .sort((rowA, rowB) =>
-              String(rowA.stayDateKey || "").localeCompare(String(rowB.stayDateKey || "")),
-            )
-            .map((row) => [
-              row.stayDateKey || "",
-              row.reservationNumber || "",
-              row.fullName || "",
-              row.marketCode || "",
-              Number(row.adults) || 0,
-              row.dateOfArrival || "",
-              row.dateOfDeparture || "",
-              (Array.isArray(row.addedPackages) ? row.addedPackages : []).join(", "),
-            ]),
         ];
         const worksheet = XLSX.utils.aoa_to_sheet(exportRows);
         worksheet["!cols"] = [
@@ -615,9 +590,6 @@ export default function BreakfastTrackerPage() {
           { wch: 24 },
           { wch: 20 },
           { wch: 18 },
-          { wch: 14 },
-          { wch: 14 },
-          { wch: 40 },
         ];
         XLSX.utils.book_append_sheet(workbook, worksheet, monthKey);
       });
