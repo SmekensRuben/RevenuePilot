@@ -23,6 +23,7 @@ import {
   signOut,
 } from "../../firebaseConfig";
 import { useHotelContext } from "../../contexts/HotelContext";
+import { isExcludedReservationRoomType } from "../../utils/reservationFilters";
 import HeaderBar from "../layout/HeaderBar";
 import PageContainer from "../layout/PageContainer";
 import { Card } from "../layout/Card";
@@ -331,12 +332,17 @@ export default function MadeReservationsPage() {
         );
 
         const reservationsWithDates = results.flatMap((result) =>
-          (result.reservations || []).map((reservation) => ({
-            ...reservation,
-            __sourceDate: result.date,
-            __arrivalDateParsed: parseReservationDate(reservation.arrivalDate),
-            __departureDateParsed: parseReservationDate(reservation.departureDate),
-          }))
+          (result.reservations || [])
+            .filter(
+              (reservation) =>
+                !isExcludedReservationRoomType(reservation.roomTypeCode)
+            )
+            .map((reservation) => ({
+              ...reservation,
+              __sourceDate: result.date,
+              __arrivalDateParsed: parseReservationDate(reservation.arrivalDate),
+              __departureDateParsed: parseReservationDate(reservation.departureDate),
+            }))
         );
 
         setReservations(reservationsWithDates);
