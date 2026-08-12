@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Settings } from "lucide-react";
+import { Download, Settings } from "lucide-react";
+import * as XLSX from "xlsx";
 import HeaderBar from "../layout/HeaderBar";
 import PageContainer from "../layout/PageContainer";
 import { useHotelContext } from "../../contexts/HotelContext";
@@ -248,6 +249,61 @@ const calculateRoomNights = (row) => {
   return Math.max(nights, 1);
 };
 
+const calculatePackageTotals = (sourceRows, packages) => {
+  const packageSummaries = packages
+    .map((pkg) => {
+      const normalizedName = normalizePackageName(pkg.name);
+      if (!normalizedName) return null;
+      const unitPrice = Number(pkg.price) || 0;
+
+      const summary = sourceRows.reduce(
+        (accumulator, row) => {
+          const rowPackages = Array.isArray(row.addedPackages) ? row.addedPackages : [];
+          const adults = Number.isFinite(Number(row.adults)) ? Number(row.adults) : 0;
+          const matchingEntries = rowPackages
+            .map((item) => parseAddedPackageEntry(item))
+            .filter((entry) => entry.normalizedName === normalizedName);
+
+          if (!matchingEntries.length) return accumulator;
+
+          const effectiveAdultOffset = Math.max(
+            ...matchingEntries.map((entry) => entry.adultOffset),
+          );
+          const packageAdults = Math.max(adults - effectiveAdultOffset, 0);
+          const roomNights = calculateRoomNights(row);
+          const packageAdultRoomNights = packageAdults * roomNights;
+          const packageAmount =
+            pkg.type === "perReservation"
+              ? unitPrice * roomNights
+              : unitPrice * packageAdultRoomNights;
+
+          return {
+            reservationCount: accumulator.reservationCount + 1,
+            totalRoomNights: accumulator.totalRoomNights + roomNights,
+            totalAdults: accumulator.totalAdults + packageAdultRoomNights,
+            totalIncludedVat: accumulator.totalIncludedVat + packageAmount,
+          };
+        },
+        { reservationCount: 0, totalRoomNights: 0, totalAdults: 0, totalIncludedVat: 0 },
+      );
+
+      return { ...pkg, ...summary };
+    })
+    .filter(Boolean);
+
+  const totals = packageSummaries.reduce(
+    (accumulator, pkg) => ({
+      reservationCount: accumulator.reservationCount + pkg.reservationCount,
+      totalRoomNights: accumulator.totalRoomNights + pkg.totalRoomNights,
+      totalAdults: accumulator.totalAdults + pkg.totalAdults,
+      totalIncludedVat: accumulator.totalIncludedVat + pkg.totalIncludedVat,
+    }),
+    { reservationCount: 0, totalRoomNights: 0, totalAdults: 0, totalIncludedVat: 0 },
+  );
+
+  return { packageSummaries, totals };
+};
+
 export default function BreakfastTrackerPage() {
   const { hotelUid } = useHotelContext();
   const [rows, setRows] = useState([]);
@@ -415,61 +471,10 @@ export default function BreakfastTrackerPage() {
     [rows],
   );
 
-  const trackedPackageTotals = useMemo(() => {
-    const packageSummaries = trackedPackages
-      .map((pkg) => {
-        const normalizedName = normalizePackageName(pkg.name);
-        if (!normalizedName) return null;
-        const unitPrice = Number(pkg.price) || 0;
-
-        const summary = rows.reduce(
-          (accumulator, row) => {
-            const rowPackages = Array.isArray(row.addedPackages) ? row.addedPackages : [];
-            const adults = Number.isFinite(Number(row.adults)) ? Number(row.adults) : 0;
-
-            const matchingEntries = rowPackages
-              .map((item) => parseAddedPackageEntry(item))
-              .filter((entry) => entry.normalizedName === normalizedName);
-
-            if (!matchingEntries.length) return accumulator;
-
-            const effectiveAdultOffset = Math.max(
-              ...matchingEntries.map((entry) => entry.adultOffset),
-            );
-            const packageAdults = Math.max(adults - effectiveAdultOffset, 0);
-            const roomNights = calculateRoomNights(row);
-            const packageAdultRoomNights = packageAdults * roomNights;
-            const packageAmount =
-              pkg.type === "perReservation"
-                ? unitPrice * roomNights
-                : unitPrice * packageAdultRoomNights;
-
-            return {
-              reservationCount: accumulator.reservationCount + 1,
-              totalRoomNights: accumulator.totalRoomNights + roomNights,
-              totalAdults: accumulator.totalAdults + packageAdultRoomNights,
-              totalIncludedVat: accumulator.totalIncludedVat + packageAmount,
-            };
-          },
-          { reservationCount: 0, totalRoomNights: 0, totalAdults: 0, totalIncludedVat: 0 },
-        );
-
-        return { ...pkg, ...summary };
-      })
-      .filter(Boolean);
-
-    const totals = packageSummaries.reduce(
-      (accumulator, pkg) => ({
-        reservationCount: accumulator.reservationCount + pkg.reservationCount,
-        totalRoomNights: accumulator.totalRoomNights + pkg.totalRoomNights,
-        totalAdults: accumulator.totalAdults + pkg.totalAdults,
-        totalIncludedVat: accumulator.totalIncludedVat + pkg.totalIncludedVat,
-      }),
-      { reservationCount: 0, totalRoomNights: 0, totalAdults: 0, totalIncludedVat: 0 },
-    );
-
-    return { packageSummaries, totals };
-  }, [trackedPackages, rows]);
+  const trackedPackageTotals = useMemo(
+    () => calculatePackageTotals(rows, trackedPackages),
+    [trackedPackages, rows],
+  );
 
   const sortedRows = useMemo(() => {
     const getSortValue = (row) => {
@@ -512,6 +517,89 @@ export default function BreakfastTrackerPage() {
     setDateRange(nextRange);
     setIsRangePickerOpen(false);
     await loadRowsForRange(nextRange.start, nextRange.end);
+  };
+
+  const handleExcelExport = () => {
+    if (!rows.length) {
+      setStatus({
+        type: "error",
+        message: "Geen reservaties beschikbaar om te exporteren.",
+      });
+      return;
+    }
+
+    const rowsByMonth = rows.reduce((months, row) => {
+      const monthKey = String(row.stayDateKey || row.dateOfArrival || "").slice(0, 7);
+      const validMonthKey = /^\d{4}-\d{2}$/.test(monthKey) ? monthKey : "Onbekend";
+      if (!months.has(validMonthKey)) months.set(validMonthKey, []);
+      months.get(validMonthKey).push(row);
+      return months;
+    }, new Map());
+
+    const workbook = XLSX.utils.book_new();
+    [...rowsByMonth.entries()]
+      .sort(([monthA], [monthB]) => monthA.localeCompare(monthB))
+      .forEach(([monthKey, monthRows]) => {
+        const monthDate = parseIsoDate(`${monthKey}-01`);
+        const monthLabel = monthDate
+          ? monthDate.toLocaleDateString("nl-BE", { month: "long", year: "numeric" })
+          : monthKey;
+        const overview = monthRows.reduce(
+          (totals, row) => ({
+            reservations: totals.reservations + 1,
+            roomNights: totals.roomNights + calculateRoomNights(row),
+          }),
+          { reservations: 0, roomNights: 0 },
+        );
+        const packageTotals = calculatePackageTotals(monthRows, trackedPackages);
+        const exportRows = [
+          ["Breakfast Tracker - maandoverzicht"],
+          ["Maand", monthLabel],
+          ["Geselecteerde periode", `${dateRange.start} t.e.m. ${dateRange.end}`],
+          [],
+          ["Overzicht"],
+          ["Reservaties", overview.reservations],
+          ["Roomnights", overview.roomNights],
+          [],
+          [
+            "Package",
+            "Reservaties",
+            "Roomnights",
+            "Adult roomnights",
+            "Totaal incl. btw",
+          ],
+          ...packageTotals.packageSummaries.map((pkg) => [
+            pkg.name,
+            pkg.reservationCount,
+            pkg.totalRoomNights,
+            pkg.totalAdults,
+            pkg.totalIncludedVat,
+          ]),
+          [
+            "Totaal packages",
+            packageTotals.totals.reservationCount,
+            packageTotals.totals.totalRoomNights,
+            packageTotals.totals.totalAdults,
+            packageTotals.totals.totalIncludedVat,
+          ],
+        ];
+        const worksheet = XLSX.utils.aoa_to_sheet(exportRows);
+        worksheet["!cols"] = [
+          { wch: 24 },
+          { wch: 22 },
+          { wch: 24 },
+          { wch: 20 },
+          { wch: 18 },
+        ];
+        XLSX.utils.book_append_sheet(workbook, worksheet, monthKey);
+      });
+
+    const rangeLabel =
+      dateRange.start === dateRange.end
+        ? dateRange.start
+        : `${dateRange.start}_${dateRange.end}`;
+    XLSX.writeFile(workbook, `breakfast-overview-${rangeLabel || "export"}.xlsx`);
+    setStatus({ type: "success", message: "Excel maandoverzicht is gedownload." });
   };
 
   const handleImport = async (event) => {
@@ -670,6 +758,15 @@ export default function BreakfastTrackerPage() {
                   : "Selecteer range"}
               </button>
             </div>
+            <button
+              type="button"
+              className="inline-flex items-center gap-2 rounded bg-[#b41f1f] px-3 py-2 text-sm font-semibold text-white hover:bg-[#991919] disabled:cursor-not-allowed disabled:bg-gray-300"
+              onClick={handleExcelExport}
+              disabled={!rows.length}
+            >
+              <Download className="h-4 w-4" />
+              Download Excel per maand
+            </button>
             {isRangePickerOpen ? (
               <div className="absolute left-0 top-10 z-20 w-full max-w-md rounded border border-gray-200 bg-white p-3 shadow-lg">
                 <div className="grid gap-3 sm:grid-cols-2">
